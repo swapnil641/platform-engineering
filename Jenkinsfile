@@ -28,7 +28,7 @@ pipeline {
         booleanParam(
             name: 'ADD_README',
             defaultValue: true,
-            description: 'Add a README file'
+            description: 'Generate a README file'
         )
 
         choice(
@@ -74,11 +74,17 @@ pipeline {
                     }
 
                     env.REPO_NAME = repo
+                    env.PROJECT_TOOL = params.TOOL
+                    env.PROJECT_ENVIRONMENT = params.ENVIRONMENT
+                    env.PROJECT_NAME = repo
+                    env.ADD_README = params.ADD_README.toString()
                 }
 
                 echo "Repository: ${env.REPO_NAME}"
-                echo "Tool: ${params.TOOL}"
-                echo "Environment: ${params.ENVIRONMENT}"
+                echo "Tool: ${env.PROJECT_TOOL}"
+                echo "Environment: ${env.PROJECT_ENVIRONMENT}"
+                echo "README: ${env.ADD_README}"
+                echo "Visibility: ${params.VISIBILITY}"
             }
         }
 
@@ -124,6 +130,7 @@ pipeline {
                             echo "GitHub API HTTP Status: $HTTP_CODE"
 
                             if [ "$HTTP_CODE" != "201" ]; then
+                                echo "Repository creation failed:"
                                 python3 -m json.tool github-response.json || cat github-response.json
                                 exit 1
                             fi
@@ -149,21 +156,21 @@ from pathlib import Path
 
 tool = os.environ["PROJECT_TOOL"]
 environment = os.environ["PROJECT_ENVIRONMENT"]
-add_readme = os.environ["ADD_README"] == "true"
+project_name = os.environ["PROJECT_NAME"]
+include_readme = os.environ["ADD_README"] == "true"
 
 files = {}
 
 def add(path, content):
     files[path] = content.strip() + "\\n"
 
-def add_readme(path, title, description):
-    add(f"{path}/README.md", f"""
-# {title}
+def make_readme(path, title, description):
+    add(
+        f"{path}/README.md",
+        f"# {title}\\n\\n{description}\\n\\nAdd your project files and configuration here."
+    )
 
-{description}
-
-Add your project files and configuration here.
-""")
+# ---------------- TERRAFORM ----------------
 
 def terraform():
     add("terraform/README.md", """
@@ -175,7 +182,7 @@ Infrastructure as Code project.
 - modules: reusable infrastructure modules
 - environments: environment-specific configurations
 
-Run terraform init, plan and apply from the appropriate environment.
+Initialize and review your Terraform configuration before deployment.
 """)
 
     add("terraform/versions.tf", """
@@ -241,38 +248,52 @@ crash.log
 
     for name, description in modules.items():
         base = f"terraform/modules/{name}"
-        add_readme(base, name.upper(), description)
+
+        make_readme(base, name.upper(), description)
+
         add(f"{base}/main.tf", """
 # Add infrastructure resources here.
 """)
+
         add(f"{base}/variables.tf", """
 variable "environment" {
   type    = string
   default = "dev"
 }
 """)
+
         add(f"{base}/outputs.tf", """
 # Add module outputs here.
 """)
 
     for env in ["dev", "staging", "production"]:
         base = f"terraform/environments/{env}"
-        add_readme(base, env.capitalize(), f"Terraform configuration for {env}.")
+
+        make_readme(
+            base,
+            env.capitalize(),
+            f"Terraform configuration for {env}."
+        )
+
         add(f"{base}/terraform.tfvars", f"""
 environment = "{env}"
 aws_region  = "ap-south-1"
 """)
+
         add(f"{base}/main.tf", """
 module "infrastructure" {
-  source = "../../modules/vpc"
+  source      = "../../modules/vpc"
   environment = var.environment
 }
 """)
+
         add(f"{base}/variables.tf", """
 variable "environment" {
   type = string
 }
 """)
+
+# ---------------- ANSIBLE ----------------
 
 def ansible():
     add("ansible/ansible.cfg", """
@@ -307,13 +328,15 @@ retry_files_enabled = False
 
     for role in roles:
         base = f"ansible/roles/{role}"
+
         add(f"{base}/tasks/main.yml", f"""
 ---
 - name: Configure {role}
   ansible.builtin.debug:
     msg: "Configure {role} role here"
 """)
-        add_readme(base, role, f"Ansible role: {role}")
+
+        make_readme(base, role, f"Ansible role: {role}")
 
     add("ansible/README.md", """
 # Ansible Provisioning
@@ -322,6 +345,8 @@ Run the development playbook:
 
     ansible-playbook -i inventory/dev playbooks/site.yml
 """)
+
+# ---------------- DOCKER ----------------
 
 def docker():
     add("docker/Dockerfile", """
@@ -353,8 +378,12 @@ services:
     add("docker/html/index.html", """
 <!DOCTYPE html>
 <html>
-<head><title>Docker Project</title></head>
-<body><h1>Docker project is running!</h1></body>
+<head>
+    <title>Docker Project</title>
+</head>
+<body>
+    <h1>Docker project is running!</h1>
+</body>
 </html>
 """)
 
@@ -369,6 +398,8 @@ Run:
 
     docker compose -f docker/docker-compose.yml up -d
 """)
+
+# ---------------- KUBERNETES ----------------
 
 def kubernetes():
     add("kubernetes/namespaces/app.yaml", """
@@ -430,7 +461,8 @@ data:
 # Kubernetes Secrets
 
 Do not commit real credentials or secret values.
-Use your approved secret-management solution.
+
+Use an approved secret-management solution.
 """)
 
     add("kubernetes/ingress/app.yaml", """
@@ -456,13 +488,15 @@ spec:
     add("kubernetes/README.md", """
 # Kubernetes Manifests
 
-Apply the application manifests:
+Apply the manifests:
 
     kubectl apply -f kubernetes/namespaces/
     kubectl apply -f kubernetes/configmaps/
     kubectl apply -f kubernetes/deployments/
     kubectl apply -f kubernetes/services/
 """)
+
+# ---------------- HELM ----------------
 
 def helm():
     base = "helm/application"
@@ -537,6 +571,8 @@ Check:
     helm list
 """)
 
+# ---------------- JENKINS ----------------
+
 def jenkins():
     add("jenkins/README.md", """
 # Jenkins Pipelines
@@ -550,11 +586,34 @@ Store reusable Jenkins pipeline definitions here.
 Add reusable pipeline examples and shared automation here.
 """)
 
+# ---------------- COMMON FILES ----------------
+
 def common():
-    add("docs/architecture.md", "# Architecture\\n\\nDocument the project architecture here.")
-    add("docs/deployment-guide.md", "# Deployment Guide\\n\\nDocument deployment steps here.")
-    add("docs/installation.md", "# Installation\\n\\nDocument installation steps here.")
-    add("scripts/README.md", "# Scripts\\n\\nAdd helper scripts here.")
+    add("docs/architecture.md", """
+# Architecture
+
+Document the project architecture here.
+""")
+
+    add("docs/deployment-guide.md", """
+# Deployment Guide
+
+Document deployment steps here.
+""")
+
+    add("docs/installation.md", """
+# Installation
+
+Document installation steps here.
+""")
+
+    add("scripts/README.md", """
+# Scripts
+
+Add helper scripts here.
+""")
+
+# ---------------- SELECT TOOL ----------------
 
 if tool in ("Terraform", "All"):
     terraform()
@@ -575,20 +634,23 @@ if tool == "All":
     jenkins()
     common()
 
-if add_readme:
+# ---------------- ROOT README ----------------
+
+if include_readme:
     add("README.md", f"""
-# {os.environ["PROJECT_NAME"]}
+# {project_name}
 
 Generated DevOps project structure.
 
 Selected tool: {tool}
 Environment: {environment}
 
-## Project structure
+## Getting Started
 
-The repository contains starter configuration files for the selected tool.
-Review the configuration and customize it before deploying infrastructure.
+Review the generated configuration and customize it before deployment.
 """)
+
+# ---------------- WRITE FILES ----------------
 
 root = Path("generated")
 root.mkdir(exist_ok=True)
@@ -598,17 +660,15 @@ for filename, content in files.items():
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(content)
 
-print(f"Generated {len(files)} project files for {tool}")
+print(f"Generated {len(files)} files for {tool}")
+
+for filename in sorted(files):
+    print(f"Created: {filename}")
 '''
 
-                    withEnv([
-                        "PROJECT_TOOL=${params.TOOL}",
-                        "PROJECT_ENVIRONMENT=${params.ENVIRONMENT}",
-                        "PROJECT_NAME=${env.REPO_NAME}",
-                        "ADD_README=${params.ADD_README}"
-                    ]) {
-                        sh 'python3 generate_scaffold.py'
-                    }
+                    sh 'python3 -m py_compile generate_scaffold.py'
+
+                    sh 'python3 generate_scaffold.py'
                 }
             }
         }
@@ -672,8 +732,8 @@ EOF
             steps {
                 echo '========== PROJECT CREATED =========='
                 echo "Repository: ${env.REPOSITORY_URL}"
-                echo "Tool: ${params.TOOL}"
-                echo "Environment: ${params.ENVIRONMENT}"
+                echo "Tool: ${env.PROJECT_TOOL}"
+                echo "Environment: ${env.PROJECT_ENVIRONMENT}"
                 echo "Visibility: ${params.VISIBILITY}"
                 echo '======================================'
             }
