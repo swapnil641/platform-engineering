@@ -1,6 +1,10 @@
 pipeline {
     agent any
 
+    options {
+        disableConcurrentBuilds()
+    }
+
     parameters {
         string(
             name: 'REPOSITORY_NAME',
@@ -85,7 +89,6 @@ pipeline {
                         payload.gitignore_template = params.GITIGNORE
                     }
 
-                    // Generate JSON without Pipeline Utility Steps
                     def payloadJson =
                         groovy.json.JsonOutput.toJson(payload)
 
@@ -119,19 +122,22 @@ pipeline {
                         ).trim()
 
                         if (httpCode != '201') {
-                            error("GitHub repository creation failed. HTTP status: ${httpCode}")
+                            error("GitHub API returned HTTP ${httpCode}")
                         }
                     }
 
                     def responseBody = readFile('github-response.json')
-                    def urlMatcher = responseBody =~ /"html_url"\\s*:\\s*"([^"]+)"/
 
-                    if (!urlMatcher.find()) {
-                        error('Repository creation response did not contain a repository URL')
+                    def githubResponse =
+                        new groovy.json.JsonSlurperClassic()
+                            .parseText(responseBody)
+
+                    if (!githubResponse.html_url) {
+                        error('GitHub response did not contain a repository URL')
                     }
 
                     echo 'GitHub repository created successfully!'
-                    echo "Repository URL: ${urlMatcher.group(1)}"
+                    echo "Repository URL: ${githubResponse.html_url}"
                 }
             }
         }
