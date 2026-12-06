@@ -49,19 +49,26 @@ pipeline {
         stage('Validate Parameters') {
             steps {
                 script {
-                    if (!params.REPOSITORY_NAME?.trim()) {
+                    def repoName = params.REPOSITORY_NAME?.trim()
+
+                    if (!repoName) {
                         error('Repository name cannot be empty')
                     }
 
-                    if (!(params.REPOSITORY_NAME ==~ /[A-Za-z0-9._-]+/)) {
+                    if (!(repoName ==~ /[A-Za-z0-9._-]+/)) {
                         error('Repository name contains invalid characters')
                     }
+
+                    env.REPO_NAME = repoName
                 }
 
-                echo "Repository: ${params.REPOSITORY_NAME}"
+                echo "Repository: ${env.REPO_NAME}"
+                echo "Description: ${params.DESCRIPTION}"
                 echo "Visibility: ${params.VISIBILITY}"
                 echo "README: ${params.ADD_README}"
                 echo "Gitignore: ${params.GITIGNORE}"
+                echo "Tool: ${params.TOOL}"
+                echo "Environment: ${params.ENVIRONMENT}"
             }
         }
 
@@ -69,17 +76,20 @@ pipeline {
             steps {
                 script {
                     def payload = [
-                        name: params.REPOSITORY_NAME,
+                        name       : env.REPO_NAME,
                         description: params.DESCRIPTION,
-                        private: params.VISIBILITY == 'Private',
-                        auto_init: params.ADD_README
+                        private    : params.VISIBILITY == 'Private',
+                        auto_init  : params.ADD_README
                     ]
 
                     if (params.GITIGNORE != 'None') {
                         payload.gitignore_template = params.GITIGNORE
                     }
 
-                    writeJSON file: 'github-payload.json', json: payload
+                    writeJSON(
+                        file: 'github-payload.json',
+                        json: payload
+                    )
 
                     withCredentials([
                         string(
@@ -91,20 +101,26 @@ pipeline {
                             set +x
 
                             curl --fail-with-body --silent --show-error \
-                              --request POST \
-                              --url https://api.github.com/user/repos \
-                              --header "Accept: application/vnd.github+json" \
-                              --header "Authorization: Bearer $GITHUB_TOKEN" \
-                              --header "X-GitHub-Api-Version: 2022-11-28" \
-                              --header "Content-Type: application/json" \
-                              --data @github-payload.json \
-                              --output github-response.json
+                                --request POST \
+                                --url https://api.github.com/user/repos \
+                                --header "Accept: application/vnd.github+json" \
+                                --header "Authorization: Bearer $GITHUB_TOKEN" \
+                                --header "X-GitHub-Api-Version: 2022-11-28" \
+                                --header "Content-Type: application/json" \
+                                --data @github-payload.json \
+                                --output github-response.json
                         '''
                     }
 
-                    def result = readJSON file: 'github-response.json'
+                    def result = readJSON(
+                        file: 'github-response.json'
+                    )
 
-                    echo "Repository created successfully!"
+                    if (!result.html_url) {
+                        error('GitHub repository creation could not be confirmed')
+                    }
+
+                    echo 'GitHub repository created successfully!'
                     echo "Repository URL: ${result.html_url}"
                 }
             }
