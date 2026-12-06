@@ -1,0 +1,44 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl
+
+# Ansible
+*.retry
+__pycache__/
+*.pyc
+.vault_pass
+
+# Kubernetes
+*.secret.yaml
+kubeconfig
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# SSH keys and credentials
+*.pem
+*.key
+credentials
+secrets/
+
+# Docker
+.docker/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
