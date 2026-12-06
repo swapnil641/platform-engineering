@@ -3,6 +3,7 @@ pipeline {
 
     options {
         disableConcurrentBuilds()
+        timestamps()
     }
 
     parameters {
@@ -15,12 +16,12 @@ pipeline {
         text(
             name: 'DESCRIPTION',
             defaultValue: '',
-            description: 'Enter repository description'
+            description: 'Describe the repository'
         )
 
         choice(
             name: 'VISIBILITY',
-            choices: ['Public', 'Private'],
+            choices: ['Private', 'Public'],
             description: 'Choose repository visibility'
         )
 
@@ -39,13 +40,13 @@ pipeline {
         choice(
             name: 'TOOL',
             choices: ['Terraform', 'Ansible', 'Docker', 'Kubernetes', 'Helm', 'All'],
-            description: 'Select technology'
+            description: 'Select DevOps tool'
         )
 
         choice(
             name: 'ENVIRONMENT',
             choices: ['Dev', 'Staging', 'Production'],
-            description: 'Select deployment environment'
+            description: 'Select environment'
         )
     }
 
@@ -53,7 +54,7 @@ pipeline {
         stage('Validate Parameters') {
             steps {
                 script {
-                    def repoName = params.REPOSITORY_NAME?.trim()
+                    def repoName = params.REPOSITORY_NAME.trim()
 
                     if (!repoName) {
                         error('Repository name cannot be empty')
@@ -61,6 +62,10 @@ pipeline {
 
                     if (!(repoName ==~ /[A-Za-z0-9._-]+/)) {
                         error('Repository name contains invalid characters')
+                    }
+
+                    if (repoName.length() > 100) {
+                        error('Repository name must be 100 characters or fewer')
                     }
 
                     env.REPO_NAME = repoName
@@ -79,18 +84,17 @@ pipeline {
             steps {
                 script {
                     def payload = [
-                        name       : env.REPO_NAME,
-                        description: params.DESCRIPTION,
-                        private    : params.VISIBILITY == 'Private',
-                        auto_init  : params.ADD_README
+                        name         : env.REPO_NAME,
+                        description  : params.DESCRIPTION.trim(),
+                        private      : params.VISIBILITY == 'Private',
+                        auto_init    : params.ADD_README
                     ]
 
                     if (params.GITIGNORE != 'None') {
                         payload.gitignore_template = params.GITIGNORE
                     }
 
-                    def payloadJson =
-                        groovy.json.JsonOutput.toJson(payload)
+                    def payloadJson = groovy.json.JsonOutput.toJson(payload)
 
                     writeFile(
                         file: 'github-payload.json',
@@ -103,54 +107,71 @@ pipeline {
                             variable: 'GITHUB_TOKEN'
                         )
                     ]) {
-                        def httpCode = sh(
-                            script: '''
-                                set +x
+                        sh '''
+                            set +x
 
-                                curl --silent --show-error --fail-with-body \
-                                    --request POST \
-                                    --url https://api.github.com/user/repos \
-                                    --header "Accept: application/vnd.github+json" \
-                                    --header "Authorization: Bearer $GITHUB_TOKEN" \
-                                    --header "X-GitHub-Api-Version: 2022-11-28" \
-                                    --header "Content-Type: application/json" \
-                                    --data @github-payload.json \
-                                    --output github-response.json \
-                                    --write-out "%{http_code}"
-                            ''',
-                            returnStdout: true
-                        ).trim()
+                            HTTP_CODE=$(curl --silent --show-error \
+                                --request POST \
+                                --url https://api.github.com/user/repos \
+                                --header "Authorization: Bearer $GITHUB_TOKEN" \
+                                --header "Accept: application/vnd.github+json" \
+                                --header "X-GitHub-Api-Version: 2022-11-28" \
+                                --header "Content-Type: application/json" \
+                                --data @github-payload.json \
+                                --output github-response.json \
+                                --write-out "%{http_code}")
 
-                        if (httpCode != '201') {
-                            error("GitHub API returned HTTP ${httpCode}")
-                        }
+                            echo "GitHub API HTTP Status: $HTTP_CODE"
+
+                            if [ "$HTTP_CODE" != "201" ]; then
+                                echo "GitHub API repository creation failed:"
+                                python3 -m json.tool github-response.json || cat github-response.json
+                                exit 1
+                            fi
+                        '''
                     }
 
-                    def responseBody = readFile('github-response.json')
+                    def repositoryUrl = sh(
+                        script: """python3 -c 'import json; print(json.load(open("github-response.json")).get("html_url", ""))'""",
+                        returnStdout: true
+                    ).trim()
 
-                    def githubResponse =
-                        new groovy.json.JsonSlurperClassic()
-                            .parseText(responseBody)
-
-                    if (!githubResponse.html_url) {
+                    if (!repositoryUrl) {
                         error('GitHub response did not contain a repository URL')
                     }
 
+                    env.REPOSITORY_URL = repositoryUrl
+
                     echo 'GitHub repository created successfully!'
-                    echo "Repository URL: ${githubResponse.html_url}"
+                    echo "Repository URL: ${env.REPOSITORY_URL}"
                 }
             }
         }
 
         stage('Show Configuration') {
             steps {
-                echo "Selected Tool: ${params.TOOL}"
+                echo '========== REPOSITORY CONFIGURATION =========='
+                echo "Repository : ${env.REPO_NAME}"
+                echo "URL        : ${env.REPOSITORY_URL}"
+                echo "Visibility : ${params.VISIBILITY}"
+                echo "README     : ${params.ADD_README}"
+                echo "Gitignore  : ${params.GITIGNORE}"
+                echo "Tool       : ${params.TOOL}"
                 echo "Environment: ${params.ENVIRONMENT}"
+                echo '==============================================='
             }
         }
     }
 
     post {
+        success {
+            echo 'Platform Engineering repository creation completed successfully!'
+        }
+
+        failure {
+            echo 'Repository creation pipeline failed. Check the Console Output.'
+        }
+
         always {
             deleteDir()
         }
