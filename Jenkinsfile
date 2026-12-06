@@ -63,7 +63,6 @@ pipeline {
                 }
 
                 echo "Repository: ${env.REPO_NAME}"
-                echo "Description: ${params.DESCRIPTION}"
                 echo "Visibility: ${params.VISIBILITY}"
                 echo "README: ${params.ADD_README}"
                 echo "Gitignore: ${params.GITIGNORE}"
@@ -86,9 +85,13 @@ pipeline {
                         payload.gitignore_template = params.GITIGNORE
                     }
 
-                    writeJSON(
+                    // Generate JSON without Pipeline Utility Steps
+                    def payloadJson =
+                        groovy.json.JsonOutput.toJson(payload)
+
+                    writeFile(
                         file: 'github-payload.json',
-                        json: payload
+                        text: payloadJson
                     )
 
                     withCredentials([
@@ -97,31 +100,38 @@ pipeline {
                             variable: 'GITHUB_TOKEN'
                         )
                     ]) {
-                        sh '''
-                            set +x
+                        def httpCode = sh(
+                            script: '''
+                                set +x
 
-                            curl --fail-with-body --silent --show-error \
-                                --request POST \
-                                --url https://api.github.com/user/repos \
-                                --header "Accept: application/vnd.github+json" \
-                                --header "Authorization: Bearer $GITHUB_TOKEN" \
-                                --header "X-GitHub-Api-Version: 2022-11-28" \
-                                --header "Content-Type: application/json" \
-                                --data @github-payload.json \
-                                --output github-response.json
-                        '''
+                                curl --silent --show-error --fail-with-body \
+                                    --request POST \
+                                    --url https://api.github.com/user/repos \
+                                    --header "Accept: application/vnd.github+json" \
+                                    --header "Authorization: Bearer $GITHUB_TOKEN" \
+                                    --header "X-GitHub-Api-Version: 2022-11-28" \
+                                    --header "Content-Type: application/json" \
+                                    --data @github-payload.json \
+                                    --output github-response.json \
+                                    --write-out "%{http_code}"
+                            ''',
+                            returnStdout: true
+                        ).trim()
+
+                        if (httpCode != '201') {
+                            error("GitHub repository creation failed. HTTP status: ${httpCode}")
+                        }
                     }
 
-                    def result = readJSON(
-                        file: 'github-response.json'
-                    )
+                    def responseBody = readFile('github-response.json')
+                    def urlMatcher = responseBody =~ /"html_url"\\s*:\\s*"([^"]+)"/
 
-                    if (!result.html_url) {
-                        error('GitHub repository creation could not be confirmed')
+                    if (!urlMatcher.find()) {
+                        error('Repository creation response did not contain a repository URL')
                     }
 
                     echo 'GitHub repository created successfully!'
-                    echo "Repository URL: ${result.html_url}"
+                    echo "Repository URL: ${urlMatcher.group(1)}"
                 }
             }
         }
