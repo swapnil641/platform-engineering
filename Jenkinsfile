@@ -48,6 +48,12 @@ pipeline {
             choices: ['Dev', 'Staging', 'Production'],
             description: 'Choose environment'
         )
+
+        choice(
+            name: 'GIT_PROVIDER',
+            choices: ['GitHub', 'GitLab', 'Bitbucket'],
+            description: 'Choose Git provider'
+        )
     }
 
     environment {
